@@ -11,14 +11,17 @@ class WSNotifyClient {
             autoConnect: options.autoConnect !== false,
             reconnectAttempts: options.reconnectAttempts || 5,
             reconnectDelay: options.reconnectDelay || 3000,
+            slowReconnectDelay: options.slowReconnectDelay || 60000,
             debug: options.debug || false,
             ...options
         };
-        
+
         this.socket = null;
         this.isConnected = false;
         this.isAuthenticated = false;
         this.reconnectCount = 0;
+        this.reconnectTimer = null;
+        this.slowMode = false;
         this.eventHandlers = {};
         this.channels = options.channels || [];
         
@@ -53,7 +56,16 @@ class WSNotifyClient {
             this.log('Уже подключен к серверу');
             return;
         }
-        
+
+        // Уничтожаем предыдущий сокет, чтобы не копились Manager-ы с собственным reconnect
+        if (this.socket) {
+            try {
+                this.socket.removeAllListeners();
+                this.socket.disconnect();
+            } catch (e) {}
+            this.socket = null;
+        }
+
         try {
             // Проверяем доступность Socket.IO
             if (typeof io === 'undefined') {
@@ -61,20 +73,21 @@ class WSNotifyClient {
                 this.trigger('library_not_loaded');
                 return;
             }
-            
+
             const namespace = `/${this.options.siteKey}`;
             const socketUrl = this.options.url + namespace;
-            
+
             this.log('Подключение к', socketUrl);
-            
+
             this.socket = io(socketUrl, {
                 transports: ['websocket', 'polling'],
                 timeout: 10000,
-                forceNew: true
+                forceNew: true,
+                reconnection: false
             });
-            
+
             this.setupEventHandlers();
-            
+
         } catch (error) {
             this.error('Ошибка подключения', error);
             this.scheduleReconnect();
@@ -88,6 +101,7 @@ class WSNotifyClient {
             this.log('Подключен к WebSocket серверу');
             this.isConnected = true;
             this.reconnectCount = 0;
+            this.slowMode = false;
             this.authenticate();
             this.trigger('connected');
         });
@@ -186,36 +200,59 @@ class WSNotifyClient {
     }
     
     disconnect() {
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
         if (this.socket) {
             this.log('Отключение от сервера');
-            this.socket.disconnect();
+            try {
+                this.socket.removeAllListeners();
+                this.socket.disconnect();
+            } catch (e) {}
             this.socket = null;
         }
         this.isConnected = false;
         this.isAuthenticated = false;
     }
-    
+
     reconnect() {
         this.log('Переподключение...');
+        this.reconnectCount = 0;
+        this.slowMode = false;
         this.disconnect();
-        setTimeout(() => {
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
             this.connect();
         }, 1000);
     }
-    
+
     scheduleReconnect() {
-        if (this.reconnectCount >= this.options.reconnectAttempts) {
-            this.error('Превышено максимальное количество попыток переподключения');
-            this.trigger('max_reconnect_attempts');
+        // Если таймер уже запланирован — не дублируем
+        if (this.reconnectTimer) {
             return;
         }
-        
-        this.reconnectCount++;
-        const delay = this.options.reconnectDelay * this.reconnectCount;
-        
-        this.log(`Переподключение через ${delay}ms (попытка ${this.reconnectCount}/${this.options.reconnectAttempts})`);
-        
-        setTimeout(() => {
+
+        let delay;
+
+        if (this.slowMode) {
+            // Режим замедленных попыток — раз в минуту
+            delay = this.options.slowReconnectDelay;
+            this.log(`Переподключение через ${delay}ms (замедленный режим)`);
+        } else if (this.reconnectCount >= this.options.reconnectAttempts) {
+            // Превысили лимит быстрых попыток — переходим в замедленный режим
+            this.error('Превышено максимальное количество попыток переподключения, переход в замедленный режим');
+            this.trigger('max_reconnect_attempts');
+            this.slowMode = true;
+            delay = this.options.slowReconnectDelay;
+        } else {
+            this.reconnectCount++;
+            delay = this.options.reconnectDelay * this.reconnectCount;
+            this.log(`Переподключение через ${delay}ms (попытка ${this.reconnectCount}/${this.options.reconnectAttempts})`);
+        }
+
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
             this.connect();
         }, delay);
     }
