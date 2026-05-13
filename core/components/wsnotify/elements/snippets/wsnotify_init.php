@@ -78,26 +78,54 @@ $output = '';
 // Подключаем CSS
 $output .= '<link rel="stylesheet" href="' . $assetsUrl . 'css/websocket-client.css">' . "\n";
 
-// Подключаем Socket.IO + наши скрипты с defer — чтобы недоступный wsnotify-сервер
-// не блокировал рендер страницы (раньше синхронный <script src> ждал 10+ секунд
-// до ERR_CONNECTION). С defer: загружаются параллельно, выполняются после parse HTML
-// и сохраняют порядок (socket.io → client → main).
-$output .= '<script src="' . $websocketUrl . '/socket.io/socket.io.js" defer></script>' . "\n";
-$output .= '<script src="' . $assetsUrl . 'js/websocket-client.js" defer></script>' . "\n";
-$output .= '<script src="' . $assetsUrl . 'js/main.js" defer></script>' . "\n";
-
-// Инициализация (на DOMContentLoaded — она дождётся defer-скриптов)
+// JS-loader: грузим socket.io → websocket-client → main цепочкой ПОСЛЕ DOMContentLoaded.
+// Зачем: при недоступном wsnotify-сервере синхронные <script src> вешали страницу
+// на 10+ сек до ERR_CONNECTION. defer не спасает — DOMContentLoaded ждёт defer-скрипты.
+// Дин. загрузка через createElement не блокирует DOMContentLoaded вовсе.
+// После успеха диспатчим CustomEvent("wsnotify:ready") — на него можно подписываться
+// в модулях (Lusya/Smena/etc) для отложенной подписки на каналы.
 $output .= '<script>' . "\n";
 $output .= 'window.wsnotifyConfig = ' . json_encode($config, JSON_UNESCAPED_UNICODE) . ';' . "\n";
+$output .= <<<JS
+(function(){
+    function load(src){
+        return new Promise(function(resolve){
+            var s = document.createElement("script");
+            s.src = src;
+            s.onload = function(){ resolve(true); };
+            s.onerror = function(){ console.warn("[WSNotify] script failed:", src); resolve(false); };
+            document.head.appendChild(s);
+        });
+    }
+    function bootstrap(){
+        load("{$websocketUrl}/socket.io/socket.io.js").then(function(ok){
+            if(!ok) return;
+            load("{$assetsUrl}js/websocket-client.js").then(function(ok){
+                if(!ok) return;
+                load("{$assetsUrl}js/main.js").then(function(ok){
+                    if(!ok) return;
+
+JS;
 
 if ($autoConnect) {
-    $output .= 'document.addEventListener("DOMContentLoaded", function() {' . "\n";
-    $output .= '    if (typeof initWSNotify === "function") {' . "\n";
-    $output .= '        initWSNotify(window.wsnotifyConfig);' . "\n";
-    $output .= '    }' . "\n";
-    $output .= '});' . "\n";
+    $output .= '                    if(typeof initWSNotify === "function"){' . "\n";
+    $output .= '                        initWSNotify(window.wsnotifyConfig);' . "\n";
+    $output .= '                    }' . "\n";
 }
 
-$output .= '</script>' . "\n";
+$output .= <<<JS
+                    document.dispatchEvent(new CustomEvent("wsnotify:ready"));
+                });
+            });
+        });
+    }
+    if(document.readyState === "loading"){
+        document.addEventListener("DOMContentLoaded", bootstrap);
+    } else {
+        bootstrap();
+    }
+})();
+JS;
+$output .= "\n</script>\n";
 
 return $output;
