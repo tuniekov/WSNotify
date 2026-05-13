@@ -78,14 +78,15 @@ $output = '';
 // Подключаем CSS
 $output .= '<link rel="stylesheet" href="' . $assetsUrl . 'css/websocket-client.css">' . "\n";
 
-// Подключаем Socket.IO (если нужно)
-$output .= '<script src="' . $websocketUrl . '/socket.io/socket.io.js"></script>' . "\n";
+// Подключаем Socket.IO + наши скрипты с defer — чтобы недоступный wsnotify-сервер
+// не блокировал рендер страницы (раньше синхронный <script src> ждал 10+ секунд
+// до ERR_CONNECTION). С defer: загружаются параллельно, выполняются после parse HTML
+// и сохраняют порядок (socket.io → client → main).
+$output .= '<script src="' . $websocketUrl . '/socket.io/socket.io.js" defer></script>' . "\n";
+$output .= '<script src="' . $assetsUrl . 'js/websocket-client.js" defer></script>' . "\n";
+$output .= '<script src="' . $assetsUrl . 'js/main.js" defer></script>' . "\n";
 
-// Подключаем наши скрипты
-$output .= '<script src="' . $assetsUrl . 'js/websocket-client.js"></script>' . "\n";
-$output .= '<script src="' . $assetsUrl . 'js/main.js"></script>' . "\n";
-
-// Инициализация
+// Инициализация (на DOMContentLoaded — она дождётся defer-скриптов)
 $output .= '<script>' . "\n";
 $output .= 'window.wsnotifyConfig = ' . json_encode($config, JSON_UNESCAPED_UNICODE) . ';' . "\n";
 
