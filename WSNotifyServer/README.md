@@ -285,6 +285,37 @@ WSNotifyHelpers.on('notification', function(data) {
 - **Таблица `wsnotify_subscriptions`** — сейчас не используется. Подписки решаются на клиенте.
 - **Старое DOM-событие `gtsnotifyprovider`** в default.js модулей — заменяется на `WSNotifyHelpers.on('notification', ...)`.
 
+## Авто-reload pm2 под обновление серта (Windows Task Scheduler)
+
+win-acme обновляет серт `office.vk-24.ru` примерно раз в 60 дней. pm2 держит старый серт в памяти ноды до перезапуска. Чтобы свежий серт автоматически подхватывался — `pm2 reload all` раз в 2 месяца.
+
+В репе лежит [scripts/pm2-reload.bat](scripts/pm2-reload.bat) — пишет лог в `C:\logs\pm2-reload.log`.
+
+Регистрация задачи на проде (PowerShell от того же юзера, что и pm2-демон):
+
+```powershell
+schtasks /Create `
+  /TN "WSNotify cert refresh reload" `
+  /TR "cmd /c \"C:\path\to\WSNotify\WSNotifyServer\scripts\pm2-reload.bat\"" `
+  /SC MONTHLY /MO 2 /D 1 /ST 03:00 `
+  /RL HIGHEST /F
+```
+
+(MONTHLY с интервалом 2 месяца, 1-го числа в 03:00; `/RL HIGHEST` — повышенные права чтобы pm2 видел процессы).
+
+Альтернатива (если хочется привязки к факту renewal, а не расписанию) — `--installation script` в win-acme: вызывать `pm2-reload.bat` post-renewal hook'ом. Но это требует переконфигурации win-acme — обычно проще scheduled task.
+
+Проверить что задача создана:
+```powershell
+schtasks /Query /TN "WSNotify cert refresh reload" /V /FO LIST
+```
+
+Тестовый запуск:
+```powershell
+schtasks /Run /TN "WSNotify cert refresh reload"
+type C:\logs\pm2-reload.log
+```
+
 ## Конфиг сервера и env-разделение
 
 `WSNotifyServer/config.json` под `.gitignore` — на dev и проде он разный (серты, URL сайта, api_key). В репозитории лежит `config.example.json` как шаблон. При деплое нового окружения:
