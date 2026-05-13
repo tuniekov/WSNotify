@@ -248,25 +248,34 @@ class Lusya {
 Если уведомление для **всех залогиненных юзеров** и достаточно обычного toast'а — слать на сервере в общий канал (`default=1`). На странице писать **ничего не нужно** — `wsnotify_init` уже автоматически подписан, встроенный `showNotification` отрисует toast.
 
 ### (2) Модульный канал — JS в default.js модуля
-Когда модуль обновляет специфичный DOM (прогресс-бар, лог) — в `default.js` модуля:
+
+Когда модуль обновляет специфичный DOM (прогресс-бар, лог) — в `default.js` модуля.
+
+**Важно:** `wsnotify_init` грузит socket.io + websocket-client + main.js через **динамический loader** (`createElement('script')`), а не синхронным `<script src>` — чтобы недоступный wsnotify-сервер не блокировал DOMContentLoaded на ~10 секунд (см. историю инцидента в коммите `005429f`). Это значит **`WSNotifyHelpers` появляется после DOM ready**.
+
+Поэтому подписку оборачиваем в функцию и вызываем либо сразу (если уже есть), либо по событию `wsnotify:ready` которое диспатчит loader после успешной загрузки main.js:
 
 ```js
-// Подписка на свой канал
-WSNotifyHelpers.subscribeToChannel('lusya');
-
-// Слушаем уведомления, фильтруем по channel
-WSNotifyHelpers.on('notification', function(data) {
-    if (data.channel !== 'lusya') return;
-    var mess = data.data;
-    $('.lusya-outer .progress-bar')
-        .css('width', mess.proc + '%')
-        .html(mess.proc + '%');
-    $('.lusya-outer .log').append(mess.log);
-    $('.lusya-outer .message').html(mess.message);
-});
+function setupMyModuleWSNotify() {
+    WSNotifyHelpers.subscribeToChannel('lusya');
+    WSNotifyHelpers.on('notification', function(data) {
+        if (data.channel !== 'lusya') return;
+        var mess = data.data;
+        $('.lusya-outer .progress-bar')
+            .css('width', mess.proc + '%')
+            .html(mess.proc + '%');
+        $('.lusya-outer .log').append(mess.log);
+        $('.lusya-outer .message').html(mess.message);
+    });
+}
+if (typeof WSNotifyHelpers !== 'undefined') {
+    setupMyModuleWSNotify();
+} else {
+    document.addEventListener('wsnotify:ready', setupMyModuleWSNotify);
+}
 ```
 
-`WSNotifyHelpers` доступен глобально (создан `wsnotify_init` в head).
+Прямой вызов `WSNotifyHelpers.subscribeToChannel(...)` без обёртки **не сработает** — на DOM ready helpers ещё нет.
 
 Кому канал виден — решается **на уровне канала** (его подписка стоит в default.js модуля, а модуль подключается на странице/в шаблоне, доступном только нужным группам). Дополнительная проверка прав в подписке не нужна.
 
@@ -275,7 +284,7 @@ WSNotifyHelpers.on('notification', function(data) {
 1. Добавить запись в `wsnotify_channels` (`name='my_module', default=0`).
 2. В php-классе модуля — приватный метод `notify($message, $data, $event)` (шаблон выше).
 3. Заменить старые вызовы `gtsNotify->create_notify()->addPurposeGroups()->send()` на `$this->notify(...)`.
-4. В `default.js` модуля (на DOMContentLoaded) — `WSNotifyHelpers.subscribeToChannel('my_module')` + `WSNotifyHelpers.on('notification', ...)` с фильтром `data.channel === 'my_module'`.
+4. В `default.js` модуля — `setupMyModuleWSNotify()` функция с `WSNotifyHelpers.subscribeToChannel('my_module')` + `WSNotifyHelpers.on('notification', ...)` с фильтром `data.channel === 'my_module'`. Вызвать либо сразу (если `WSNotifyHelpers` уже есть), либо через `document.addEventListener('wsnotify:ready', setupMyModuleWSNotify)` — `wsnotify_init` грузит helpers динамически, на DOM ready их ещё нет.
 5. Проверить системные настройки MODX: `wsnotify_enabled=1`, `wsnotify_websocket_url`, `wsnotify_site_key`, `wsnotify_api_key` совпадают с `WSNotifyServer/config.json`.
 
 ## Что НЕ использовать
@@ -284,6 +293,7 @@ WSNotifyHelpers.on('notification', function(data) {
 - **Параметр `&channels=` в `[[!wsnotify_init]]`** на конкретной странице — не нужен. Подписка из JS модуля удобнее и не требует правки шаблонов.
 - **Таблица `wsnotify_subscriptions`** — сейчас не используется. Подписки решаются на клиенте.
 - **Старое DOM-событие `gtsnotifyprovider`** в default.js модулей — заменяется на `WSNotifyHelpers.on('notification', ...)`.
+- **Прямой вызов `WSNotifyHelpers.xxx(...)` на DOM ready без проверки/fallback** — helpers грузятся динамически и появляются позже DOM ready. Без `wsnotify:ready` fallback подписка не отработает.
 
 ## Авто-reload pm2 под обновление серта (Windows Task Scheduler)
 
