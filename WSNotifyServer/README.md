@@ -189,3 +189,115 @@ npm run dev
 ```
 
 Это запустит сервер с автоперезагрузкой при изменении файлов.
+
+---
+
+# Шаблон применения WSNotify в MODX
+
+Этот раздел — про **MODX-сторону** (как использовать сервис из php-классов и default.js модулей), а не про сам Node-сервер.
+
+## Общая схема
+
+- **Один канал на модуль.** Имя канала = имя модуля snake_case: `solid`, `lusya`, `excel_debet`, `material_error`.
+- В **head-чанке** (`Head2`, id 143) уже стоит `[[!wsnotify_init]]` без параметров — он рендерится один раз на любой странице сайта, подключает Socket.IO + websocket-client.js + main.js и автоматически подписывает на каналы из БД с флагом `default=1`.
+- **Канал на конкретной странице/в модуле подписывается через JS из default.js этого модуля** — не через параметры сниппета. Это даёт нулевую правку шаблонов при добавлении нового модуля.
+
+## Каналы в БД (`wsnotify_channels`)
+
+Поле `default`:
+- `default=1` — авто-подписка для всех залогиненных юзеров (берётся `wsnotify_init` без параметров). Сюда — общесистемные toast-уведомления.
+- `default=0` — подписка по запросу из JS модуля. Сюда — модульные каналы.
+
+Пример:
+
+| name | default | назначение |
+|---|---|---|
+| (имя общего) | 1 | общие toast'ы |
+| solid | 0 | Solid: dfx_error, dfx_exported |
+| lusya | 0 | Lusya: прогресс расчёта |
+| excel_debet | 0 | Дебиторка: статусы |
+
+## Серверная сторона — один метод в модуле
+
+В php-классе модуля:
+
+```php
+class Lusya {
+    private $channel = 'lusya';
+
+    private function notify($message, $data = [], $event = 'notification') {
+        $wsnotify = $this->modx->getService('wsnotify', 'WSNotify',
+            MODX_CORE_PATH . 'components/wsnotify/model/');
+        if (!$wsnotify) return false;
+        return $wsnotify->sendToChannels([$this->channel], [
+            'channel'   => $this->channel,
+            'event'     => $event,
+            'message'   => $message,
+            'data'      => $data,
+            'timestamp' => time(),
+        ]);
+    }
+}
+```
+
+**Единый формат payload** — обязательное поле `channel` (для фильтрации на клиенте, когда подписан на несколько каналов), `event` (подтип события внутри канала), `message` (для toast/лога), `data` (произвольные данные модуля).
+
+## Клиентская сторона — два сценария
+
+### (1) Системное уведомление — нулевой JS
+Если уведомление для **всех залогиненных юзеров** и достаточно обычного toast'а — слать на сервере в общий канал (`default=1`). На странице писать **ничего не нужно** — `wsnotify_init` уже автоматически подписан, встроенный `showNotification` отрисует toast.
+
+### (2) Модульный канал — JS в default.js модуля
+Когда модуль обновляет специфичный DOM (прогресс-бар, лог) — в `default.js` модуля:
+
+```js
+// Подписка на свой канал
+WSNotifyHelpers.subscribeToChannel('lusya');
+
+// Слушаем уведомления, фильтруем по channel
+WSNotifyHelpers.on('notification', function(data) {
+    if (data.channel !== 'lusya') return;
+    var mess = data.data;
+    $('.lusya-outer .progress-bar')
+        .css('width', mess.proc + '%')
+        .html(mess.proc + '%');
+    $('.lusya-outer .log').append(mess.log);
+    $('.lusya-outer .message').html(mess.message);
+});
+```
+
+`WSNotifyHelpers` доступен глобально (создан `wsnotify_init` в head).
+
+Кому канал виден — решается **на уровне канала** (его подписка стоит в default.js модуля, а модуль подключается на странице/в шаблоне, доступном только нужным группам). Дополнительная проверка прав в подписке не нужна.
+
+## Чеклист подключения нового модуля
+
+1. Добавить запись в `wsnotify_channels` (`name='my_module', default=0`).
+2. В php-классе модуля — приватный метод `notify($message, $data, $event)` (шаблон выше).
+3. Заменить старые вызовы `gtsNotify->create_notify()->addPurposeGroups()->send()` на `$this->notify(...)`.
+4. В `default.js` модуля (на DOMContentLoaded) — `WSNotifyHelpers.subscribeToChannel('my_module')` + `WSNotifyHelpers.on('notification', ...)` с фильтром `data.channel === 'my_module'`.
+5. Проверить системные настройки MODX: `wsnotify_enabled=1`, `wsnotify_websocket_url`, `wsnotify_site_key`, `wsnotify_api_key` совпадают с `WSNotifyServer/config.json`.
+
+## Что НЕ использовать
+
+- **`gtsNotify` + raw WS на 8081** (`V:\node\websocket\`) — legacy, выпиливается. Все потребители переводятся на WSNotify по этому шаблону.
+- **Параметр `&channels=` в `[[!wsnotify_init]]`** на конкретной странице — не нужен. Подписка из JS модуля удобнее и не требует правки шаблонов.
+- **Таблица `wsnotify_subscriptions`** — сейчас не используется. Подписки решаются на клиенте.
+- **Старое DOM-событие `gtsnotifyprovider`** в default.js модулей — заменяется на `WSNotifyHelpers.on('notification', ...)`.
+
+## Конфиг сервера и env-разделение
+
+`WSNotifyServer/config.json` под `.gitignore` — на dev и проде он разный (серты, URL сайта, api_key). В репозитории лежит `config.example.json` как шаблон. При деплое нового окружения:
+1. Скопировать `config.example.json` → `config.json`.
+2. Прописать пути к сертам, url сайта, сгенерировать api_key.
+3. Этот же api_key прописать в системной настройке MODX `wsnotify_api_key`.
+
+## Уже мигрировано на WSNotify
+
+| Модуль | Канал | Файлы | Принимающая страница |
+|---|---|---|---|
+| ExcelDebet | `excel_debet` | `core/components/exceldebet/model/exceldebet.class.php` + сниппет на странице с debug | страница «Дебиторка» |
+| Lusya | `lusya` | `Extras/Lusya/core/components/lusya/model/lusya.class.php` + `Extras/Lusya/assets/components/lusya/js/web/default.js` | страницы Lusya (`.lusya-outer`) |
+| Solid | `solid` | `public/excel_script/solid/excel_solid.class.php` (отправитель, дёргается из Excel) + `Extras/Smena/assets/components/smena/js/default.js` (приёмник, пишет в `.export-solid-log`) | сниппет `prepareTestSolid` (id 268) |
+
+Каналы заведены в `wsnotify_channels`: `lusya` (id=1), `solid` (id=2). Оба `default=0` — подписка из default.js модуля.

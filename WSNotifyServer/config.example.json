@@ -1,9 +1,9 @@
 {
   "sites": {
     "modx_local": {
-      "name": "Default MODX Site",
-      "url": "http://modx.local",
-      "api_key": "CnGWlhXAyLWDLcUkQNRDKX5FazBaJ6ZvBB3V7PO",
+      "name": "MODX Site",
+      "url": "https://your-site.example",
+      "api_key": "REPLACE_WITH_RANDOM_API_KEY",
       "enabled": true,
       "channels": []
     }
@@ -11,6 +11,12 @@
   "server": {
     "port": 3100,
     "host": "0.0.0.0",
+    "tls": {
+      "enabled": true,
+      "key": "/abs/path/to/your-domain-key.pem",
+      "cert": "/abs/path/to/your-domain-chain.pem",
+      "ca": ""
+    },
     "cors": {
       "enabled": true,
       "origins": ["*"]

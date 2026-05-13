@@ -1,14 +1,36 @@
 const express = require('express');
 const http = require('http');
+const https = require('https');
+const fs = require('fs');
 const socketIo = require('socket.io');
 const cors = require('cors');
 const axios = require('axios');
 
 const app = express();
-const server = http.createServer(app);
 
 // Загрузка конфигурации сайтов
 const config = require('./config.json');
+
+// Создание HTTP или HTTPS сервера в зависимости от config.server.tls.enabled
+const tlsConfig = config.server && config.server.tls;
+let server;
+let serverScheme;
+if (tlsConfig && tlsConfig.enabled) {
+    const tlsOptions = {
+        key: fs.readFileSync(tlsConfig.key),
+        cert: fs.readFileSync(tlsConfig.cert)
+    };
+    if (tlsConfig.ca) {
+        tlsOptions.ca = fs.readFileSync(tlsConfig.ca);
+    }
+    server = https.createServer(tlsOptions, app);
+    serverScheme = 'https/wss';
+    console.log('TLS включён. Сертификат:', tlsConfig.cert);
+} else {
+    server = http.createServer(app);
+    serverScheme = 'http/ws';
+    console.log('TLS выключен. Сервер работает по plain HTTP.');
+}
 
 // Генерация списка разрешенных доменов из конфига сайтов
 const allowedOrigins = Object.values(config.sites)
@@ -325,7 +347,7 @@ const PORT = config.server?.port || 3100;
 const HOST = config.server?.host || '0.0.0.0'; // Слушаем на всех интерфейсах
 
 server.listen(PORT, HOST, () => {
-    console.log(`WSNotify сервер запущен на ${HOST}:${PORT}`);
+    console.log(`WSNotify сервер запущен на ${HOST}:${PORT} (${serverScheme})`);
     console.log(`Настроенные сайты: ${Object.keys(config.sites).join(', ')}`);
 });
 

@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# WSNotifyServer: env-specific (dev/prod разные серты, URL, api_key)
+WSNotifyServer/config.json

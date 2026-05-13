@@ -8,7 +8,7 @@ export default {
     core:true,
     update:{
         snippets: true,
-        settings: true,
+        settings: false,
         gtsapirules: true,
         gtsapipackages: true,
     }
