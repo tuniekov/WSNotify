@@ -72,6 +72,13 @@ $config = [
 // Путь к ресурсам
 $assetsUrl = $modx->getOption('assets_url') . 'components/wsnotify/client/';
 
+// Версия для cache-busting клиентских скриптов (mtime файлов): после деплоя
+// браузер грузит свежий client/main.js (window.wsnotifyClient и т.п.), а не кэш.
+$cliVer = max(
+    @filemtime(MODX_BASE_PATH . 'assets/components/wsnotify/client/js/main.js') ?: 0,
+    @filemtime(MODX_BASE_PATH . 'assets/components/wsnotify/client/js/websocket-client.js') ?: 0
+) ?: 1;
+
 // Генерируем HTML
 $output = '';
 
@@ -85,7 +92,10 @@ $output .= '<link rel="stylesheet" href="' . $assetsUrl . 'css/websocket-client.
 // После успеха диспатчим CustomEvent("wsnotify:ready") — на него можно подписываться
 // в модулях (Lusya/Smena/etc) для отложенной подписки на каналы.
 $output .= '<script>' . "\n";
-$output .= 'window.wsnotifyConfig = ' . json_encode($config, JSON_UNESCAPED_UNICODE) . ';' . "\n";
+// '{' → '{ ' (пробел): шаблоны рендерятся Fenom, а вывод сниппета прогоняется
+// через Fenom повторно; компактный JSON ({"url":...}) Fenom принимает за тег и
+// падает. Пробел после '{' делает его не-тегом для Fenom, но валидным JS.
+$output .= 'window.wsnotifyConfig = ' . str_replace('{', '{ ', json_encode($config, JSON_UNESCAPED_UNICODE)) . ';' . "\n";
 $output .= <<<JS
 (function(){
     function load(src){
@@ -100,9 +110,9 @@ $output .= <<<JS
     function bootstrap(){
         load("{$websocketUrl}/socket.io/socket.io.js").then(function(ok){
             if(!ok) return;
-            load("{$assetsUrl}js/websocket-client.js").then(function(ok){
+            load("{$assetsUrl}js/websocket-client.js?v={$cliVer}").then(function(ok){
                 if(!ok) return;
-                load("{$assetsUrl}js/main.js").then(function(ok){
+                load("{$assetsUrl}js/main.js?v={$cliVer}").then(function(ok){
                     if(!ok) return;
 
 JS;

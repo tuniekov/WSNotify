@@ -22,6 +22,11 @@ const WSNotifyHelpers = {
         // Создаем клиент
         wsnotifyClient = new WSNotifyClient(config);
 
+        // Доступ к клиенту извне: Vue-модули (gsRaschet и др.) подписываются на
+        // события через window.wsnotifyClient.on(event, cb). Готовность —
+        // по document-событию "wsnotify:ready" (диспатчится в сниппете init).
+        window.wsnotifyClient = wsnotifyClient;
+
         // Настраиваем обработчики событий
         this.setupEventHandlers();
 
